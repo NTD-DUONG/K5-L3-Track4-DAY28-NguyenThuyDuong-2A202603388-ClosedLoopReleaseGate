@@ -21,8 +21,7 @@ def closed_loop_score(episode: dict) -> float:
     near_m = int(episode.get("near_misses", 0))
     hard_b = int(episode.get("hard_brakes", 0))
     penalty = (0.7 ** stop_v) * (0.8 ** near_m) * (0.9 ** hard_b)
-    raw = prog * penalty
-    return float(max(0.0, raw - 0.25)) if bool(episode.get("collided", False)) else float(raw)
+    return 0.0 if episode.get("collided", False) else prog * penalty
 
 
 def open_loop_ade(pred_trajs: np.ndarray, gt_trajs: np.ndarray) -> float:
@@ -31,7 +30,13 @@ def open_loop_ade(pred_trajs: np.ndarray, gt_trajs: np.ndarray) -> float:
     Với quỹ đạo dọc 1 chiều (N, H), khoảng cách L2 tại mỗi mốc h chính là `|pred[i, h] - gt[i, h]|`
     (nếu đầu vào 2 chiều (N, H, 2) thì là chuẩn Euclid dọc trục cuối). Hàm hỗ trợ cả (N, H) và (N, H, D).
     """
-    raise NotImplementedError("TODO CP2: open_loop_ade")
+    pred = np.asarray(pred_trajs, dtype=float)
+    gt = np.asarray(gt_trajs, dtype=float)
+    if pred.shape != gt.shape or pred.ndim not in (2, 3):
+        raise ValueError("Hai quỹ đạo phải cùng kích thước (N, H) hoặc (N, H, D)")
+    diff = pred - gt
+    distances = np.abs(diff) if diff.ndim == 2 else np.linalg.norm(diff, axis=-1)
+    return float(np.mean(distances))
 
 
 def _average_ranks(values: np.ndarray) -> np.ndarray:
@@ -65,4 +70,23 @@ def rank_reversal_summary(
         - "spearman_goodness_corr" : tương quan hạng Spearman trong [-1, 1] giữa độ tốt vòng hở (hạng 1 tốt nhất)
                                      và độ tốt vòng kín (hạng 1 tốt nhất). Giá trị âm hoặc gần 0 cho thấy hai bảng lệch nhau!
     """
-    raise NotImplementedError("TODO CP2: rank_reversal_summary")
+    if not open_loop_l2 or open_loop_l2.keys() != closed_loop_scores.keys():
+        raise ValueError("Hai bảng phải có cùng tập planner và không được rỗng")
+    names = list(open_loop_l2)
+    open_order = sorted(names, key=open_loop_l2.__getitem__)
+    closed_order = sorted(names, key=closed_loop_scores.__getitem__, reverse=True)
+
+    # Giữ cùng thứ tự planner và đổi dấu điểm vòng kín để hạng 1 luôn là tốt nhất.
+    open_ranks = _average_ranks(np.array([open_loop_l2[p] for p in names]))
+    closed_ranks = _average_ranks(np.array([-closed_loop_scores[p] for p in names]))
+    corr = 0.0  # Quy ước khi một bảng đồng hạng hoàn toàn.
+    if np.ptp(open_ranks) and np.ptp(closed_ranks):
+        corr = float(np.corrcoef(open_ranks, closed_ranks)[0, 1])
+    return {
+        "open_loop_ranking": open_order,
+        "closed_loop_ranking": closed_order,
+        "open_loop_winner": open_order[0],
+        "closed_loop_winner": closed_order[0],
+        "winner_reversed": open_order[0] != closed_order[0],
+        "spearman_goodness_corr": corr,
+    }

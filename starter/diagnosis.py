@@ -14,7 +14,7 @@ def rule_of_three_upper_bound(n_runs: int, alpha: float = 0.05) -> float:
     """
     if n_runs <= 0:
         raise ValueError("n_runs phải nguyên dương")
-    return 0.0
+    return 1.0 - alpha ** (1.0 / n_runs)
 
 
 def wilson_interval(k_success: int, n_total: int, z: float = 1.96) -> tuple[float, float]:
@@ -26,7 +26,13 @@ def wilson_interval(k_success: int, n_total: int, z: float = 1.96) -> tuple[floa
         half = (z / denom) * sqrt(p_hat * (1 - p_hat) / N + z^2 / (4 N^2))
     Trả về `(max(0.0, center - half), min(1.0, center + half))`. Ném `ValueError` nếu `n_total <= 0` hoặc `k_success` ngoài `[0, n_total]`.
     """
-    raise NotImplementedError("TODO CP4: wilson_interval")
+    if n_total <= 0 or not 0 <= k_success <= n_total:
+        raise ValueError("Cần n_total > 0 và 0 <= k_success <= n_total")
+    p = k_success / n_total
+    denom = 1 + z**2 / n_total
+    center = (p + z**2 / (2 * n_total)) / denom
+    half = z / denom * math.sqrt(p * (1 - p) / n_total + z**2 / (4 * n_total**2))
+    return max(0.0, center - half), min(1.0, center + half)
 
 
 def paired_rollout_diff(v1_pass: np.ndarray, v2_pass: np.ndarray) -> dict:
@@ -41,7 +47,21 @@ def paired_rollout_diff(v1_pass: np.ndarray, v2_pass: np.ndarray) -> dict:
         - "discordant_pairs" : `v1_only + v2_only` (những cặp cần mở log ra xem)
         - "net_gain_rate"    : `(v2_only - v1_only) / N`
     """
-    raise NotImplementedError("TODO CP4: paired_rollout_diff")
+    v1 = np.asarray(v1_pass, dtype=bool).ravel()
+    v2 = np.asarray(v2_pass, dtype=bool).ravel()
+    if v1.size != v2.size or not v1.size:
+        raise ValueError("Cần hai dãy kết quả cùng độ dài và có ít nhất một cặp")
+    v1_only = np.count_nonzero(v1 & ~v2)
+    v2_only = np.count_nonzero(~v1 & v2)
+    return {
+        "n_pairs": v1.size,
+        "both_pass": np.count_nonzero(v1 & v2),
+        "v1_only": v1_only,
+        "v2_only": v2_only,
+        "both_fail": np.count_nonzero(~v1 & ~v2),
+        "discordant_pairs": v1_only + v2_only,
+        "net_gain_rate": (v2_only - v1_only) / v1.size,
+    }
 
 
 def oracle_bottleneck_attribution(base_rate: float, oracle_rates: dict[str, float]) -> dict:
@@ -56,7 +76,15 @@ def oracle_bottleneck_attribution(base_rate: float, oracle_rates: dict[str, floa
         - "top_bottleneck" : tên khối có mức tăng lớn nhất (nếu bằng nhau trong 1e-12 thì ưu tiên theo thứ tự chữ cái).
         - "top_gain"       : mức tăng của `top_bottleneck`.
     """
-    raise NotImplementedError("TODO CP4: oracle_bottleneck_attribution")
+    gains = {name: float(rate - base_rate) for name, rate in oracle_rates.items()}
+    ranked = sorted(gains, key=lambda name: (-gains[name], name))
+    best = max(gains.values())
+    top = min(name for name in ranked if best - gains[name] <= 1e-12)
+    return {
+        "gains": {name: gains[name] for name in ranked},
+        "top_bottleneck": top,
+        "top_gain": gains[top],
+    }
 
 
 def scene_cluster_bootstrap_ci(
@@ -76,4 +104,17 @@ def scene_cluster_bootstrap_ci(
            `ep_success` của các cụm được chọn và tính tỷ lệ thành công trung bình của lượt bootstrap đó.
         3. Trả về `(low, high)` là phân vị `100 * (alpha / 2)` và `100 * (1 - alpha / 2)` của `n_boot` tỷ lệ này.
     """
-    raise NotImplementedError("TODO CP4: scene_cluster_bootstrap_ci")
+    success = np.asarray(ep_success, dtype=float).ravel()
+    ids = np.asarray(cluster_ids).ravel()
+    if success.size != ids.size or not ids.size or n_boot <= 0:
+        raise ValueError("Cần mã cảnh cho từng lượt và số lần lấy mẫu dương")
+    uniq = np.unique(ids)
+    clusters = {cid: success[ids == cid] for cid in uniq}
+    rng = np.random.default_rng(seed)
+    rates = np.empty(n_boot)
+    for i in range(n_boot):
+        chosen = rng.choice(uniq, size=len(uniq), replace=True)
+        # Giữ đủ các lượt của mỗi cảnh, kể cả khi cảnh được chọn nhiều lần.
+        rates[i] = np.mean(np.concatenate([clusters[cid] for cid in chosen]))
+    low, high = np.quantile(rates, [alpha / 2, 1 - alpha / 2])
+    return float(low), float(high)
